@@ -5,6 +5,7 @@ from bs4 import BeautifulSoup
 import random
 import re
 from pathlib import Path
+import os
 
 # Define constants
 ARXIV_URL = "http://export.arxiv.org/api/query"
@@ -126,7 +127,7 @@ def sort_papers_by_citations(papers):
     return sorted_papers
 
 
-def download_arxiv_pdf(arxiv_id: str, out_dir="papers"):
+def download_arxiv_pdf(arxiv_id: str, out_dir):
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     output_path = Path(out_dir) / f"{arxiv_id.replace('/', '_')}.pdf"
 
@@ -167,7 +168,7 @@ def main():
         print(f"Error: {e}")
 
     if len(sorted_papers) > 0:
-        path = download_arxiv_pdf(sorted_papers[0]['arxiv_id'],'papers')
+        path = download_arxiv_pdf(sorted_papers[0]['arxiv_id'], os.environ.get('PAPER_PATH', 'papers'))
         print(f"Saved to: {path}")
 
 if __name__ == "__main__":

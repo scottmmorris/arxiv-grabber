@@ -1,1 +1,4 @@
 papers/
+.env
+*.service
+*.timer
