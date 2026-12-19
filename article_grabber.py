@@ -6,6 +6,7 @@ import random
 import re
 from pathlib import Path
 import os
+import json
 
 # Define constants
 ARXIV_URL = "http://export.arxiv.org/api/query"
@@ -87,18 +88,19 @@ def parse_arxiv_papers(xml_data, last_week_date):
         # Check if the paper is from the last week
         if published_date >= last_week_date:
             title = entry.find("{http://www.w3.org/2005/Atom}title").text
+            abstract = entry.find("{http://www.w3.org/2005/Atom}summary").text
             ns = {"atom": "http://www.w3.org/2005/Atom"}
             for entry in root.findall("atom:entry", ns):
                 for link in entry.findall("atom:link", ns):
                     if link.attrib.get("type") == "application/pdf":
                         arxiv_id = link.attrib["href"]
-#            arxiv_id = entry.find("{http://www.w3.org/2005/Atom}id").text
             authors = [author.find("{http://www.w3.org/2005/Atom}name").text for author in entry.findall("{http://www.w3.org/2005/Atom}author")]
             
             papers.append({
                 "title": title,
                 "arxiv_id": arxiv_id,
-                "authors": authors
+                "authors": authors,
+                "abstract": abstract
             })
     return papers
 
@@ -127,9 +129,11 @@ def sort_papers_by_citations(papers):
     return sorted_papers
 
 
-def download_arxiv_pdf(arxiv_id: str, out_dir):
+def download_arxiv_pdf(arxiv_id: str, out_dir, category, citations, title):
     Path(out_dir).mkdir(parents=True, exist_ok=True)
-    output_path = Path(out_dir) / f"{arxiv_id.replace('/', '_')}.pdf"
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1F ]', "_", title)
+    text = text.rstrip(". ")
+    output_path = Path(out_dir) / f"{category}_{citations}cite_{text}.pdf"
 
     with requests.get(arxiv_id, stream=True, timeout=60) as r:
         r.raise_for_status()
@@ -144,32 +148,55 @@ def download_arxiv_pdf(arxiv_id: str, out_dir):
 
 def main():
     exclude = {"econ", "q-fin", "stat"}
-    category = random_category(exclude)
-
-    print("Random category:", category)
     last_week_date = get_last_week_date()
-
     sorted_papers = [];
 
-    try:
-        arxiv_data = get_arxiv_papers(category, last_week_date)
-        papers = parse_arxiv_papers(arxiv_data, last_week_date)
-        sorted_papers = sort_papers_by_citations(papers)
+    while not sorted_papers:
+        category = random_category(exclude)
 
-        # Print sorted papers with citation count
-        for paper in sorted_papers:
-            print(f"Title: {paper['title']}")
-            print(f"Authors: {', '.join(paper['authors'])}")
-            print(f"Citations: {paper['citations']}")
-            print(f"arXiv ID: {paper['arxiv_id']}")
-            print("-" * 80)
+        try:
+            arxiv_data = get_arxiv_papers(category, last_week_date)
+            papers = parse_arxiv_papers(arxiv_data, last_week_date)
+            sorted_papers = sort_papers_by_citations(papers)
 
-    except Exception as e:
-        print(f"Error: {e}")
+            # Print sorted papers with citation count
+            for paper in sorted_papers:
+                print(f"Title: {paper['title']}")
+                print(f"Authors: {', '.join(paper['authors'])}")
+                print(f"Citations: {paper['citations']}")
+                print(f"arXiv ID: {paper['arxiv_id']}")
+                print("-" * 80)
 
-    if len(sorted_papers) > 0:
-        path = download_arxiv_pdf(sorted_papers[0]['arxiv_id'], os.environ.get('PAPER_PATH', 'papers'))
-        print(f"Saved to: {path}")
+        except Exception as e:
+            print(f"Error: {e}")
+
+        if len(sorted_papers) > 0:
+            path = download_arxiv_pdf(sorted_papers[0]['arxiv_id'], os.environ.get('PAPER_PATH', 'papers'), category, sorted_papers[0]['citations'], sorted_papers[0]['title'])
+            print(f"Saved to: {path}")
+
+            response = requests.post(
+                url="https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {os.environ.get('API_KEY')}",
+                    "Content-Type": "application/json",
+                },
+                data=json.dumps({
+                    "model": "arcee-ai/trinity-mini:free",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": f"Do not give any extra dialogue. Just rewrite this journal abstract in simple terms: {sorted_papers[0]['abstract']}"
+                        }
+                    ],
+                    "reasoning": {"enabled": True}
+                })
+            )
+            response = response.json()
+            if "choices" in response:
+                if len(response['choices']) > 0:
+                    if "message" in response['choices'][0]:
+                        response = response['choices'][0]['message']
+                        print(response.get('content').encode('ascii', 'ignore'))
 
 if __name__ == "__main__":
     main()
